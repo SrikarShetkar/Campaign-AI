@@ -66,7 +66,7 @@ async def analyze_competitors(payload: CompetitorAnalyzerInput):
         }
     except Exception as e:
         logger.error(f"Competitor analysis error: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Campaign service error") from e
 
 
 @router.post("/sales-optimizer")
@@ -88,7 +88,7 @@ async def optimize_sales(payload: SalesOptimizerInput):
         }
     except Exception as e:
         logger.error(f"Sales optimizer error: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Campaign service error") from e
 
 
 @router.get("/dashboard")

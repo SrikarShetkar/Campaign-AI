@@ -1,4 +1,5 @@
 import os
+import tempfile
 import json
 import logging
 import math
@@ -48,13 +49,12 @@ class SimpleVectorizer:
         tf = {}
         for t in tokens:
             if t in self.vocab:
-                idx = self.vocab[t]
-                tf[idx] = tf.get(idx, 0) + 1
+                tf[t] = tf.get(t, 0) + 1
         
         vec = {}
         norm_sq = 0.0
-        for idx, count in tf.items():
-            term = list(self.vocab.keys())[idx]
+        for term, count in tf.items():
+            idx = self.vocab[term]
             val = (count / max(len(tokens), 1)) * self.idf.get(term, 1.0)
             vec[idx] = val
             norm_sq += val * val
@@ -97,35 +97,53 @@ class VectorStoreManager:
     def load_or_rebuild_index(self, force_rebuild: bool = False):
         needs_rebuild, latest_hash = self.check_needs_rebuild()
 
-        # Rebuild Index
-        logger.info("Building vector index for Knowledge Base datasets...")
-        self.documents = loader.load_all_docs()
-        if not self.documents:
-            logger.warning("Empty Knowledge Base. Vector store initialized with 0 documents.")
-            self.index_ready = True
-            return
+        engine = SimpleVectorizer()
+        if not force_rebuild and not needs_rebuild:
+            try:
+                with open(INDEX_CACHE_PATH, encoding="utf-8") as source:
+                    cache = json.load(source)
+                docs = cache["documents"]
+                engine.vocab = cache["vocab"]
+                engine.idf = cache["idf"]
+                engine.doc_vectors = [
+                    {int(k): float(v) for k, v in row.items()}
+                    for row in cache["vectors"]
+                ]
+                if (cache["hash"] != latest_hash or len(docs) != len(engine.doc_vectors)
+                        or not isinstance(docs, list) or not isinstance(engine.vocab, dict)
+                        or not isinstance(engine.idf, dict)):
+                    raise ValueError("Invalid cached index")
+                self.documents, self.vectorizer = docs, engine
+                self.current_hash, self.index_ready = latest_hash, True
+                return
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                logger.warning("Index cache unavailable or outdated, rebuilding")
 
-        texts = [doc["text"] for doc in self.documents]
-        self.vectorizer.fit_transform(texts)
-
-        # Save cache
+        docs = loader.load_all_docs()
+        engine.fit_transform([doc["text"] for doc in docs])
+        self.documents, self.vectorizer = docs, engine
+        self.current_hash, self.index_ready = latest_hash, True
+        payload = {"documents": docs, "vocab": engine.vocab, "idf": engine.idf,
+                   "vectors": engine.doc_vectors, "hash": latest_hash}
         try:
-            with open(INDEX_CACHE_PATH, "w", encoding="utf-8") as f:
-                json.dump({"documents": self.documents, "vocab": self.vectorizer.vocab, "idf": self.vectorizer.idf}, f)
-            with open(HASH_CACHE_PATH, "w", encoding="utf-8") as f:
-                f.write(latest_hash)
-            self.current_hash = latest_hash
-            self.index_ready = True
-            logger.info(f"Successfully built and cached Vector Store index ({len(self.documents)} docs).")
-        except Exception as e:
-            logger.error(f"Error persisting vector store cache: {e}")
+            for path, data in ((INDEX_CACHE_PATH, payload), (HASH_CACHE_PATH, latest_hash)):
+                with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8",
+                                                 dir=os.path.dirname(path), delete=False) as tmp:
+                    if path == INDEX_CACHE_PATH:
+                        json.dump(data, tmp)
+                    else:
+                        tmp.write(data)
+                os.replace(tmp.name, path)
+        except OSError:
+            logger.warning("Could not persist index, using memory", exc_info=True)
 
     def query_knowledge_base(self, query: str, category_filter: str = None, top_k: int = 5) -> List[Dict[str, Any]]:
-        if not self.documents:
+        if not self.documents or not query.strip() or top_k <= 0:
             return []
 
         q_vec = self.vectorizer.transform_query(query)
         scored_docs = []
+        terms = query.lower().split()
 
         for idx, doc in enumerate(self.documents):
             if category_filter and doc["category"] != category_filter:
@@ -136,7 +154,7 @@ class VectorStoreManager:
             
             # Boost score if query terms exist directly in raw item
             raw_str = str(doc["raw_item"]).lower()
-            if any(term in raw_str for term in query.lower().split()):
+            if any(term in raw_str for term in terms):
                 score = min(score + 0.15, 0.98)
 
             scored_docs.append((score, doc))

@@ -34,3 +34,7 @@ __pycache__/
 .pytest_cache/
 
 backend/app/rag/tfidf_index.json
+
+backend/app/rag/tfidf_index.json
+backend/app/rag/kb_hash.txt
+__pycache__/

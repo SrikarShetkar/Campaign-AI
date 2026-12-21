@@ -53,3 +53,7 @@ The `/campaign` and `/api/v1/campaign` endpoints now use Gemini structured JSON 
 4. Verify the selected Gemini model supports JSON response schemas in your account, and run a real integration smoke test with a valid key before deploying.
 
 The retrieval dataset may contain illustrative information; sources are references, **not verified market evidence**. Generation is currently synchronous. Rate limiting, usage quotas, durable persistence, access control, and deployment testing remain required before public API access.
+
+## Index and build verification
+
+Run `python -m pytest -q` from backend after installing its requirements. The knowledge index stores normalized vectors under app/rag and rebuilds when the dataset signature changes or the previous cache is unreadable. A read-only deployment can still serve from memory. Restart after replacing source datasets. Run `npm ci` and `npm run build` at the repository root to generate the route-split frontend.
